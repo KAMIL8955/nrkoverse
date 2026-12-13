@@ -1,148 +1,206 @@
 
-const API_URL = "https://graphql.anilist.co";
-
+const animeGrid = document.getElementById("animeGrid");
 const movieGrid = document.getElementById("movieGrid");
 const seriesGrid = document.getElementById("seriesGrid");
-const animeGrid = document.getElementById("animeGrid");
 
-let allContent = [];
+const ANILIST_API = "https://graphql.anilist.co";
+const ARCHIVE_API = "https://archive.org/advancedsearch.php";
 
-// ANIME CATALOGUE
+function showMessage(container, message) {
+  if (container) container.textContent = message;
+}
+
+function createCard({ title, image, details, action }) {
+  const card = document.createElement("article");
+  card.className = "card";
+
+  if (image) {
+    const img = document.createElement("img");
+    img.src = image;
+    img.alt = title;
+    img.loading = "lazy";
+    card.appendChild(img);
+  }
+
+  const heading = document.createElement("h3");
+  heading.textContent = title;
+  card.appendChild(heading);
+
+  const description = document.createElement("p");
+  description.textContent = details || "";
+  card.appendChild(description);
+
+  if (action) {
+    const link = document.createElement("a");
+    link.href = action.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = action.label;
+    card.appendChild(link);
+  }
+
+  return card;
+}
+
+// ANIME: catalogue d'informations AniList
 async function loadAnime() {
-    animeGrid.innerHTML = '<p class="loading">Loading anime...</p>';
+  if (!animeGrid) return;
 
-    const query = `
+  showMessage(animeGrid, "Chargement des animes...");
+
+  const query = `
     query {
-        Page(page: 1, perPage: 12) {
-            media(type: ANIME, sort: POPULARITY_DESC) {
-                id
-                title {
-                    romaji
-                    english
-                }
-                coverImage {
-                    large
-                }
-                seasonYear
-                episodes
-                averageScore
-            }
+      Page(page: 1, perPage: 18) {
+        media(type: ANIME, sort: POPULARITY_DESC) {
+          title { romaji english }
+          coverImage { large }
+          episodes
+          averageScore
+          seasonYear
         }
-    }`;
-
-    try {
-        const response = await fetch(API_URL, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "Accept": "application/json"
-            },
-            body: JSON.stringify({ query })
-        });
-
-        if (!response.ok) {
-            throw new Error("Catalogue unavailable");
-        }
-
-        const result = await response.json();
-        const anime = result.data.Page.media;
-
-        allContent = anime.map(item => ({
-            id: item.id,
-            title: item.title.english || item.title.romaji,
-            image: item.coverImage.large,
-            year: item.seasonYear || "Unknown",
-            episodes: item.episodes || "?",
-            score: item.averageScore || "N/A",
-            category: "Anime"
-        }));
-
-        displayAnime(allContent);
-
-    } catch (error) {
-        animeGrid.innerHTML =
-            '<p class="loading">Unable to load anime. Please try again later.</p>';
-
-        console.error(error);
+      }
     }
-}
+  `;
 
-// DISPLAY ANIME
-function displayAnime(items) {
-    animeGrid.innerHTML = "";
-
-    if (items.length === 0) {
-        animeGrid.innerHTML =
-            '<p class="loading">No results found.</p>';
-        return;
-    }
-
-    items.forEach(item => {
-        const card = document.createElement("article");
-        card.className = "movie-card";
-
-        const image = document.createElement("img");
-        image.src = item.image;
-        image.alt = item.title;
-        image.loading = "lazy";
-
-        const info = document.createElement("div");
-        info.className = "movie-info";
-
-        const title = document.createElement("h3");
-        title.textContent = item.title;
-
-        const details = document.createElement("p");
-        details.textContent =
-            `${item.year} · ${item.episodes} episodes`;
-
-        info.append(title, details);
-        card.append(image, info);
-
-        card.addEventListener("click", () => {
-            alert(
-                `${item.title}\n\nAnime information\nYear: ${item.year}\nEpisodes: ${item.episodes}\nScore: ${item.score}`
-            );
-        });
-
-        animeGrid.appendChild(card);
+  try {
+    const response = await fetch(ANILIST_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query })
     });
+
+    if (!response.ok) throw new Error("AniList indisponible");
+
+    const result = await response.json();
+    animeGrid.replaceChildren();
+
+    result.data.Page.media.forEach(anime => {
+      animeGrid.appendChild(createCard({
+        title: anime.title.english || anime.title.romaji || "Anime",
+        image: anime.coverImage.large,
+        details: `${anime.seasonYear || "Année inconnue"} • ${anime.episodes || "?"} épisodes • Note : ${anime.averageScore || "N/A"}/100`
+      }));
+    });
+  } catch (error) {
+    showMessage(animeGrid, "Impossible de charger le catalogue d'animes pour le moment.");
+  }
 }
 
-// SEARCH
-function searchContent() {
-    const keyword = prompt("What are you looking for?");
+// FILMS: recherche de contenus avec licence déclarée domaine public
+async function loadMovies() {
+  if (!movieGrid) return;
 
-    if (keyword === null) return;
+  showMessage(movieGrid, "Recherche de films...");
 
-    const search = keyword.trim().toLowerCase();
+  const params = new URLSearchParams();
+  params.set(
+    "q",
+    "mediatype:movies AND licenseurl:http*publicdomain*"
+  );
+  params.append("fl[]", "identifier");
+  params.append("fl[]", "title");
+  params.append("fl[]", "year");
+  params.append("fl[]", "licenseurl");
+  params.set("rows", "18");
+  params.set("page", "1");
+  params.set("output", "json");
 
-    if (!search) {
-        displayAnime(allContent);
-        return;
+  try {
+    const response = await fetch(`${ARCHIVE_API}?${params.toString()}`);
+
+    if (!response.ok) throw new Error("Archive indisponible");
+
+    const result = await response.json();
+    const movies = result.response?.docs || [];
+
+    movieGrid.replaceChildren();
+
+    if (movies.length === 0) {
+      showMessage(movieGrid, "Aucun film trouvé pour le moment.");
+      return;
     }
 
-    const results = allContent.filter(item =>
-        item.title.toLowerCase().includes(search)
+    movies.forEach(movie => {
+      const identifier = movie.identifier;
+      if (!identifier) return;
+
+      movieGrid.appendChild(createCard({
+        title: movie.title || "Film sans titre",
+        image: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
+        details: `${movie.year || "Année inconnue"} • Licence déclarée : domaine public. À vérifier avant utilisation.`,
+        action: {
+          url: `https://archive.org/details/${encodeURIComponent(identifier)}`,
+          label: "Voir la fiche et regarder"
+        }
+      }));
+    });
+  } catch (error) {
+    showMessage(
+      movieGrid,
+      "Le catalogue de films est temporairement indisponible. Réessaie plus tard."
     );
-
-    displayAnime(results);
+  }
 }
 
-// NAVIGATION BUTTONS
-document.getElementById("searchButton")
-    .addEventListener("click", searchContent);
+// SERIES: en attente de sources officielles autorisées
+function loadSeries() {
+  if (!seriesGrid) return;
 
-document.getElementById("exploreButton")
-    .addEventListener("click", () => {
-        document.getElementById("movies")
-            .scrollIntoView({ behavior: "smooth" });
+  showMessage(
+    seriesGrid,
+    "Les séries seront ajoutées lorsque nous aurons des sources officielles autorisant leur diffusion gratuite."
+  );
+}
+
+// RECHERCHE
+function setupSearch() {
+  const searchButton = document.querySelector("#searchBtn");
+  if (!searchButton) return;
+
+  searchButton.addEventListener("click", () => {
+    const term = prompt("Que souhaites-tu rechercher ?");
+    if (!term) return;
+
+    const cards = document.querySelectorAll(".card");
+    const normalizedTerm = term.toLowerCase();
+
+    cards.forEach(card => {
+      const title = card.querySelector("h3")?.textContent || "";
+      card.style.display = title.toLowerCase().includes(normalizedTerm)
+        ? ""
+        : "none";
     });
+  });
+}
 
-document.getElementById("loginButton")
-    .addEventListener("click", () => {
-        alert("NRKOVERSE private access is coming soon!");
+// BOUTON EXPLORER
+function setupExplore() {
+  const exploreButton = document.querySelector("#exploreBtn");
+
+  if (exploreButton) {
+    exploreButton.addEventListener("click", () => {
+      document.querySelector("#movies")?.scrollIntoView({
+        behavior: "smooth"
+      });
     });
+  }
+}
 
-// INITIALIZE
+// ACCÈS PRIVÉ
+function setupSignIn() {
+  const signInButton = document.querySelector("#signInBtn");
+
+  if (signInButton) {
+    signInButton.addEventListener("click", () => {
+      alert("NRKOVERSE : l'accès privé par invitation arrive bientôt.");
+    });
+  }
+}
+
+// INITIALISATION
 loadAnime();
+loadMovies();
+loadSeries();
+setupSearch();
+setupExplore();
+setupSignIn();
